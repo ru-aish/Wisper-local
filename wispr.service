@@ -1,0 +1,17 @@
+[Unit]
+Description=Wispr Local - Voice Transcription Tool
+Documentation=https://github.com/your-repo/wispr-local
+After=graphical-session.target
+
+[Service]
+Type=simple
+ExecStart=%h/Code/tests/wisper-trancription/wispr-local/run.sh
+Restart=on-failure
+RestartSec=5
+
+# Environment for GUI applications
+Environment=DISPLAY=:0
+Environment=XDG_RUNTIME_DIR=/run/user/%U
+
+[Install]
+WantedBy=default.target

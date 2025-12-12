@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Wispr
+GenericName=Voice Transcription
+Comment=Voice to text transcription using local Whisper model (Win+Space)
+Exec=/home/rudra/Code/tests/wisper-trancription/wispr-local/run.sh start
+Icon=wispr
+Terminal=false
+Categories=Utility;Audio;Accessibility;
+Keywords=voice;transcription;speech;whisper;dictation;
+StartupNotify=false
+X-KDE-autostart-after=panel

@@ -1,0 +1,7 @@
+# Python dependencies
+faster-whisper
+sounddevice
+numpy
+scipy
+PyGObject
+evdev
