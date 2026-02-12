@@ -17,6 +17,11 @@ PID_FILE="$HOME/.local/share/wispr/wispr.pid"
 # Create log directory
 mkdir -p "$(dirname "$LOG_FILE")"
 
+# Add local CUDA 12 libraries
+if [ -d "$WISPR_DIR/cuda-libs" ]; then
+    export LD_LIBRARY_PATH="$WISPR_DIR/cuda-libs:$LD_LIBRARY_PATH"
+fi
+
 # Function to check if wispr is running
 is_running() {
     # Check PID file first
@@ -61,34 +66,33 @@ stop_wispr() {
     rm -f "$HOME/.local/share/wispr/status"
 }
 
-# Create venv if needed
-if [ ! -f "$VENV_PYTHON" ]; then
-    echo "Virtual environment not found. Creating..."
-    /usr/bin/python3 -m venv --system-site-packages "$WISPR_DIR/.venv"
-    "$WISPR_DIR/.venv/bin/pip" install --upgrade pip
-    "$WISPR_DIR/.venv/bin/pip" install -r "$WISPR_DIR/requirements.txt"
-fi
-
-# Ensure required dependencies exist even if venv already exists.
-# This handles partially-broken environments after interrupted installs.
-if ! "$VENV_PYTHON" -c "import faster_whisper, sounddevice, numpy, scipy, evdev, pystray, PIL" >/dev/null 2>&1; then
-    echo "Wispr dependencies missing. Installing from requirements.txt..."
-    if ! "$WISPR_DIR/.venv/bin/pip" install -r "$WISPR_DIR/requirements.txt"; then
-        echo "Failed to install Wispr dependencies."
-        echo "Check internet connectivity, then run:"
-        echo "  $WISPR_DIR/.venv/bin/pip install -r $WISPR_DIR/requirements.txt"
-        exit 1
+ensure_runtime_ready() {
+    # Create venv if needed
+    if [ ! -f "$VENV_PYTHON" ]; then
+        echo "Virtual environment not found. Creating..."
+        /usr/bin/python3 -m venv --system-site-packages "$WISPR_DIR/.venv"
+        "$WISPR_DIR/.venv/bin/pip" install --upgrade pip
+        "$WISPR_DIR/.venv/bin/pip" install -r "$WISPR_DIR/requirements.txt"
     fi
-fi
 
-# Add local CUDA 12 libraries
-if [ -d "$WISPR_DIR/cuda-libs" ]; then
-    export LD_LIBRARY_PATH="$WISPR_DIR/cuda-libs:$LD_LIBRARY_PATH"
-fi
+    # Ensure required dependencies exist even if venv already exists.
+    # Keep this check lightweight to avoid importing heavy runtime modules.
+    if ! "$VENV_PYTHON" -c "import sounddevice, numpy, scipy, evdev, pystray, PIL" >/dev/null 2>&1; then
+        echo "Wispr dependencies missing. Installing from requirements.txt..."
+        if ! "$WISPR_DIR/.venv/bin/pip" install -r "$WISPR_DIR/requirements.txt"; then
+            echo "Failed to install Wispr dependencies."
+            echo "Check internet connectivity, then run:"
+            echo "  $WISPR_DIR/.venv/bin/pip install -r $WISPR_DIR/requirements.txt"
+            exit 1
+        fi
+    fi
+}
 
 # Handle commands
 case "${1:-start}" in
     start)
+        ensure_runtime_ready
+
         # Check if already running
         RUNNING_PID=$(is_running)
         if [ -n "$RUNNING_PID" ]; then

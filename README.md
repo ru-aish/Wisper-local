@@ -122,8 +122,14 @@ wispr-local/
 ├── tray.py            # System tray (pystray)
 ├── tray_process.py    # Tray as separate process (GTK3)
 ├── run.sh             # Linux launcher script
-├── install.sh         # Linux installer
-├── install.ps1        # Windows installer (PowerShell)
+├── install.sh         # Linux installer wrapper
+├── install.ps1        # Windows installer wrapper
+├── scripts/
+│   ├── install.sh     # Linux installer
+│   └── install.ps1    # Windows installer
+├── packaging/
+│   ├── wispr.desktop  # Desktop entry template
+│   └── wispr.service  # Systemd service template
 ├── icons/             # App icons
 └── requirements.txt   # Python dependencies
 ```

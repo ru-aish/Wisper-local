@@ -33,6 +33,14 @@ env/
 *.swo
 *~
 .ruff_cache/
+.pytest_cache/
+.mypy_cache/
+.hypothesis/
+.coverage
+.coverage.*
+coverage.xml
+htmlcov/
+.python-version
 
 # OS
 .DS_Store
@@ -46,10 +54,16 @@ cuda-libs/
 *.log
 *.wav
 *.tmp
+*.pid
 
 # Local config (if any)
 config.local.py
+.env
+.env.*
 
 # Model cache (downloaded by faster-whisper)
 models/
 .cache/
+
+# Jupyter
+.ipynb_checkpoints/
