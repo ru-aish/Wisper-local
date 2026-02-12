@@ -68,7 +68,10 @@ class WisprApp(Gtk.Application):
 
         # Initialize components
         self.recorder = Recorder()
-        self.overlay = OverlayController(amplitude_callback=self.recorder.get_amplitude)
+        self.overlay = OverlayController(
+            amplitude_callback=self.recorder.get_amplitude,
+            click_callback=self._on_overlay_click,
+        )
         self.overlay.init_in_main_thread()
 
         # Load model in background thread
@@ -193,6 +196,8 @@ class WisprApp(Gtk.Application):
 
     def _start_recording(self):
         """Start recording audio"""
+        if self.is_recording:
+            return
         print("Recording started...")
         self.is_recording = True
         self.recorder.start()
@@ -201,6 +206,8 @@ class WisprApp(Gtk.Application):
 
     def _stop_recording(self):
         """Stop recording and transcribe"""
+        if not self.is_recording:
+            return
         print("Recording stopped, transcribing...")
         self.is_recording = False
         self.overlay.hide()
@@ -218,6 +225,11 @@ class WisprApp(Gtk.Application):
             print("No audio recorded")
             copy_and_paste("")
             write_status("ready")
+
+    def _on_overlay_click(self):
+        """Stop recording when user clicks the wavebar overlay."""
+        if self.is_recording:
+            self._stop_recording()
 
     def _transcribe_and_paste(self, audio_file):
         """Transcribe audio and paste result (runs in background thread)"""

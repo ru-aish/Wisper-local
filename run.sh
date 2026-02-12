@@ -9,7 +9,7 @@ while [ -L "$SOURCE" ]; do
     SOURCE="$(readlink "$SOURCE")"
     [[ $SOURCE != /* ]] && SOURCE="$DIR/$SOURCE"
 done
-WISPR_DIR="$(cd -P "$(dirname "$SOURCE")" && pwd)"
+WISPR_DIR="/home/rudra/Code/tests/wisper-trancription/wispr-local"
 VENV_PYTHON="$WISPR_DIR/.venv/bin/python"
 LOG_FILE="$HOME/.local/share/wispr/wispr.log"
 PID_FILE="$HOME/.local/share/wispr/wispr.pid"
@@ -65,7 +65,20 @@ stop_wispr() {
 if [ ! -f "$VENV_PYTHON" ]; then
     echo "Virtual environment not found. Creating..."
     /usr/bin/python3 -m venv --system-site-packages "$WISPR_DIR/.venv"
-    "$WISPR_DIR/.venv/bin/pip" install faster-whisper sounddevice numpy scipy evdev pystray pillow
+    "$WISPR_DIR/.venv/bin/pip" install --upgrade pip
+    "$WISPR_DIR/.venv/bin/pip" install -r "$WISPR_DIR/requirements.txt"
+fi
+
+# Ensure required dependencies exist even if venv already exists.
+# This handles partially-broken environments after interrupted installs.
+if ! "$VENV_PYTHON" -c "import faster_whisper, sounddevice, numpy, scipy, evdev, pystray, PIL" >/dev/null 2>&1; then
+    echo "Wispr dependencies missing. Installing from requirements.txt..."
+    if ! "$WISPR_DIR/.venv/bin/pip" install -r "$WISPR_DIR/requirements.txt"; then
+        echo "Failed to install Wispr dependencies."
+        echo "Check internet connectivity, then run:"
+        echo "  $WISPR_DIR/.venv/bin/pip install -r $WISPR_DIR/requirements.txt"
+        exit 1
+    fi
 fi
 
 # Add local CUDA 12 libraries

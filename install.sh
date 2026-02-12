@@ -41,7 +41,7 @@ if [ ! -d "$VENV_DIR" ]; then
     echo "Creating virtual environment..."
     python3 -m venv --system-site-packages "$VENV_DIR"
     "$VENV_DIR/bin/pip" install --upgrade pip
-    "$VENV_DIR/bin/pip" install faster-whisper sounddevice numpy scipy evdev pystray pillow
+    "$VENV_DIR/bin/pip" install -r "$WISPR_DIR/requirements.txt"
     echo ""
 fi
 

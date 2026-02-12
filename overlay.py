@@ -14,6 +14,7 @@ import cairo
 import math
 import random
 import os
+import subprocess
 
 from config import (
     OVERLAY_WIDTH,
@@ -40,7 +41,7 @@ except (ValueError, ImportError):
 
 
 class OverlayWindow(Gtk.Window):
-    def __init__(self, amplitude_callback=None):
+    def __init__(self, amplitude_callback=None, click_callback=None):
         """
         Create overlay window
 
@@ -53,7 +54,10 @@ class OverlayWindow(Gtk.Window):
         self.bar_heights = [OVERLAY_BAR_MIN_HEIGHT] * OVERLAY_BAR_COUNT
         self.target_heights = [OVERLAY_BAR_MIN_HEIGHT] * OVERLAY_BAR_COUNT
         self.animation_id = None
+        self.x11_keepalive_id = None
         self.is_visible = False
+        self.click_callback = click_callback
+        self.is_wayland = False
 
         self._setup_window()
         self._setup_drawing()
@@ -63,6 +67,9 @@ class OverlayWindow(Gtk.Window):
         self.set_title("Wispr")
         self.set_decorated(False)
         self.set_resizable(False)
+        self.set_focusable(False)
+        self.set_can_focus(False)
+        self.set_hide_on_close(True)
         self.set_default_size(OVERLAY_WIDTH, OVERLAY_HEIGHT)
 
         # Start hidden
@@ -71,8 +78,9 @@ class OverlayWindow(Gtk.Window):
         # Check if we're on Wayland and have layer shell
         session_type = os.environ.get("XDG_SESSION_TYPE", "").lower()
         is_wayland = session_type == "wayland" or os.environ.get("WAYLAND_DISPLAY")
+        self.is_wayland = bool(is_wayland and HAS_LAYER_SHELL)
 
-        if is_wayland and HAS_LAYER_SHELL:
+        if self.is_wayland:
             self._setup_layer_shell()
         else:
             self._setup_x11_hints()
@@ -85,7 +93,12 @@ class OverlayWindow(Gtk.Window):
         Gtk4LayerShell.set_margin(
             self, Gtk4LayerShell.Edge.BOTTOM, OVERLAY_MARGIN_BOTTOM
         )
+        # Keep this as a non-app utility overlay window.
+        if hasattr(Gtk4LayerShell, "set_namespace"):
+            Gtk4LayerShell.set_namespace(self, "wispr-overlay")
         Gtk4LayerShell.set_keyboard_mode(self, Gtk4LayerShell.KeyboardMode.NONE)
+        self.set_valign(Gtk.Align.END)
+        self.set_halign(Gtk.Align.CENTER)
 
     def _setup_x11_hints(self):
         """Configure X11 window hints for overlay behavior"""
@@ -98,29 +111,112 @@ class OverlayWindow(Gtk.Window):
         """Set X11 specific properties after window is realized"""
         # Make window skip taskbar/pager
         self.set_can_focus(False)
+        self._apply_x11_window_hints()
+
+    def _apply_x11_window_hints(self):
+        """Best-effort X11 hints to keep overlay non-app-like and pinned."""
+        try:
+            xid = self._get_x11_window_id()
+            if not xid:
+                return
+
+            subprocess.run(
+                [
+                    "xprop",
+                    "-id",
+                    str(xid),
+                    "-f",
+                    "_NET_WM_STATE",
+                    "32a",
+                    "-set",
+                    "_NET_WM_STATE",
+                    "_NET_WM_STATE_SKIP_TASKBAR,_NET_WM_STATE_SKIP_PAGER,_NET_WM_STATE_ABOVE,_NET_WM_STATE_STICKY",
+                ],
+                check=False,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+            subprocess.run(
+                [
+                    "xprop",
+                    "-id",
+                    str(xid),
+                    "-f",
+                    "_NET_WM_WINDOW_TYPE",
+                    "32a",
+                    "-set",
+                    "_NET_WM_WINDOW_TYPE",
+                    "_NET_WM_WINDOW_TYPE_UTILITY",
+                ],
+                check=False,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+            subprocess.run(
+                [
+                    "wmctrl",
+                    "-i",
+                    "-r",
+                    str(xid),
+                    "-b",
+                    "add,above,sticky,skip_taskbar,skip_pager",
+                ],
+                check=False,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+        except Exception:
+            pass
+
+    def _get_x11_window_id(self):
+        """Return X11 window id if available."""
+        surface = self.get_surface()
+        if not surface:
+            return None
+        if hasattr(surface, "get_xid"):
+            return surface.get_xid()
+        return None
+
+    def _position_x11_window(self):
+        """Force bottom-center position on X11."""
+        try:
+            xid = self._get_x11_window_id()
+            if not xid:
+                return
+
+            display = Gdk.Display.get_default()
+            if not display:
+                return
+            monitors = display.get_monitors()
+            if monitors.get_n_items() <= 0:
+                return
+            monitor = monitors.get_item(0)
+            geometry = monitor.get_geometry()
+
+            x = geometry.x + (geometry.width - OVERLAY_WIDTH) // 2
+            y = geometry.y + geometry.height - OVERLAY_HEIGHT - OVERLAY_MARGIN_BOTTOM
+
+            subprocess.run(
+                ["xdotool", "windowmove", str(xid), str(x), str(y)],
+                check=False,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+        except Exception:
+            pass
+
+    def _enforce_x11_overlay_state(self):
+        """Re-apply hints/position after mapping to resist WM restacking."""
+        if not self.is_visible:
+            return False
+        self._apply_x11_window_hints()
+        self._position_x11_window()
+        return True
 
     def _on_show_x11(self, widget):
         """Position window when shown on X11"""
-        # Get display and monitor for positioning
-        display = Gdk.Display.get_default()
-        if display:
-            monitors = display.get_monitors()
-            if monitors.get_n_items() > 0:
-                monitor = monitors.get_item(0)
-                geometry = monitor.get_geometry()
-
-                # Center horizontally, position at bottom
-                x = geometry.x + (geometry.width - OVERLAY_WIDTH) // 2
-                y = (
-                    geometry.y
-                    + geometry.height
-                    - OVERLAY_HEIGHT
-                    - OVERLAY_MARGIN_BOTTOM
-                )
-
-                # Use a small hack to position - create a new toplevel at the right position
-                # GTK4 positioning is handled by window manager, but we can hint
-                pass
+        # Wait a tick so X11 window exists before forcing state/position.
+        GLib.timeout_add(60, self._enforce_x11_overlay_state)
 
     def _setup_drawing(self):
         """Setup drawing area for the animated bars"""
@@ -128,8 +224,13 @@ class OverlayWindow(Gtk.Window):
         self.drawing_area.set_content_width(OVERLAY_WIDTH)
         self.drawing_area.set_content_height(OVERLAY_HEIGHT)
         self.drawing_area.set_draw_func(self._on_draw)
+        self.drawing_area.set_focusable(False)
 
         self.set_child(self.drawing_area)
+
+        click = Gtk.GestureClick.new()
+        click.connect("pressed", self._on_overlay_clicked)
+        self.drawing_area.add_controller(click)
 
         # Make window transparent
         self.add_css_class("transparent-window")
@@ -147,6 +248,11 @@ class OverlayWindow(Gtk.Window):
             css_provider,
             Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION,
         )
+
+    def _on_overlay_clicked(self, gesture, n_press, x, y):
+        """Allow stopping recording by clicking the visible wavebar."""
+        if self.is_visible and self.click_callback:
+            self.click_callback()
 
     def _on_draw(self, area, cr, width, height):
         """Draw the pill-shaped background and animated bars"""
@@ -261,9 +367,12 @@ class OverlayWindow(Gtk.Window):
 
         # Show window using set_visible (more reliable than present/hide)
         self.set_visible(True)
-
-        # Also call present to ensure it's on top
-        self.present()
+        if not self.is_wayland:
+            GLib.timeout_add(60, self._enforce_x11_overlay_state)
+            if self.x11_keepalive_id is None:
+                self.x11_keepalive_id = GLib.timeout_add(
+                    500, self._enforce_x11_overlay_state
+                )
 
         # Start animation loop (60fps target)
         if self.animation_id is None:
@@ -280,6 +389,9 @@ class OverlayWindow(Gtk.Window):
         if self.animation_id:
             GLib.source_remove(self.animation_id)
             self.animation_id = None
+        if self.x11_keepalive_id:
+            GLib.source_remove(self.x11_keepalive_id)
+            self.x11_keepalive_id = None
 
         # Hide window using set_visible
         self.set_visible(False)
@@ -290,14 +402,18 @@ class OverlayController:
     Controller to manage overlay window from non-GTK threads
     """
 
-    def __init__(self, amplitude_callback=None):
+    def __init__(self, amplitude_callback=None, click_callback=None):
         self.amplitude_callback = amplitude_callback
+        self.click_callback = click_callback
         self.window = None
         self._initialized = False
 
     def init_in_main_thread(self):
         """Initialize the overlay window (must be called from GTK main thread)"""
-        self.window = OverlayWindow(self.amplitude_callback)
+        self.window = OverlayWindow(
+            amplitude_callback=self.amplitude_callback,
+            click_callback=self.click_callback,
+        )
         self._initialized = True
 
     def show(self):

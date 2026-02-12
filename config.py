@@ -27,7 +27,7 @@ HOTKEY_KEY = "KEY_SPACE"
 # Overlay Configuration
 OVERLAY_WIDTH = 180
 OVERLAY_HEIGHT = 45
-OVERLAY_MARGIN_BOTTOM = 80  # Pixels from bottom of screen
+OVERLAY_MARGIN_BOTTOM = 40  # Pixels from bottom for lower placement
 OVERLAY_BG_COLOR = (0.1, 0.1, 0.1, 0.95)  # Dark background
 OVERLAY_BAR_COLOR = (0.9, 0.9, 0.9, 1.0)  # Light bars
 OVERLAY_BAR_COUNT = 5  # Reduced from 14 to 5
