@@ -1,5 +1,5 @@
 # Python dependencies
-faster-whisper
+assemblyai
 sounddevice
 numpy
 scipy

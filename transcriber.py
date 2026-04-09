@@ -1,80 +1,39 @@
 """
-Whisper Model Transcriber
-Handles model loading and audio transcription
+AssemblyAI Transcriber
+Handles model initialization and audio transcription using AssemblyAI's direct API
 """
 
-import time
 import os
-from faster_whisper import WhisperModel
-from config import (
-    MODEL_SIZE,
-    DEVICE,
-    COMPUTE_TYPE,
-    COMPUTE_TYPE_CPU,
-    BEAM_SIZE,
-    TEMP_AUDIO_FILE,
-)
+import time
+import assemblyai as aai
+from config import TEMP_AUDIO_FILE
+
+
+ASSEMBLYAI_API_KEY = os.getenv("ASSEMBLYAI_API_KEY", "dace7f292e264e1b924ad80d22024ac5")
 
 
 class Transcriber:
     def __init__(self, on_ready_callback=None):
-        self.model = None
+        self.transcriber = None
         self.on_ready_callback = on_ready_callback
-        self.device_used = None
 
     def load_model(self):
-        """Load the Whisper model into VRAM/RAM"""
-        print(f"Loading model: {MODEL_SIZE}")
-        print("Please wait... (this may take a moment)")
-
+        """Initialize AssemblyAI client"""
+        print("Initializing AssemblyAI transcriber...")
         load_start = time.time()
 
-        device = DEVICE
-        compute_type = COMPUTE_TYPE
-
-        # Auto-detect device
-        if device == "auto":
-            try:
-                import ctranslate2
-
-                if ctranslate2.get_cuda_device_count() > 0:
-                    device = "cuda"
-                    compute_type = COMPUTE_TYPE
-                else:
-                    device = "cpu"
-                    compute_type = COMPUTE_TYPE_CPU
-            except:
-                device = "cpu"
-                compute_type = COMPUTE_TYPE_CPU
-
-        # Try to load on specified device, fall back to CPU if it fails
         try:
-            print(f"Trying to load on {device}...")
-            self.model = WhisperModel(
-                MODEL_SIZE, device=device, compute_type=compute_type
-            )
-            self.device_used = device
+            aai.settings.api_key = ASSEMBLYAI_API_KEY
+            self.transcriber = aai.Transcriber()
         except Exception as e:
-            if device != "cpu":
-                print(f"Failed to load on {device}: {e}")
-                print("Falling back to CPU...")
-                device = "cpu"
-                compute_type = COMPUTE_TYPE_CPU
-                self.model = WhisperModel(
-                    MODEL_SIZE, device=device, compute_type=compute_type
-                )
-                self.device_used = device
-            else:
-                raise
+            print(f"Failed to initialize AssemblyAI client: {e}")
+            self.transcriber = None
+            return False
 
         load_end = time.time()
-
-        print(
-            f"Model loaded on {self.device_used.upper()} in {load_end - load_start:.2f}s"
-        )
+        print(f"AssemblyAI ready in {load_end - load_start:.2f}s")
         print("Ready! Press Win+Space to start recording.")
 
-        # Notify that model is ready
         if self.on_ready_callback:
             self.on_ready_callback()
 
@@ -82,11 +41,11 @@ class Transcriber:
 
     def transcribe(self, audio_file=None):
         """
-        Transcribe audio file and return text
-        Returns empty string if no speech detected or on error
+        Transcribe audio file and return text.
+        Returns empty string if no speech detected or on error.
         """
-        if self.model is None:
-            print("Error: Model not loaded!")
+        if self.transcriber is None:
+            print("Error: Transcriber not initialized!")
             return ""
 
         audio_path = audio_file or TEMP_AUDIO_FILE
@@ -97,23 +56,19 @@ class Transcriber:
 
         try:
             transcribe_start = time.time()
-
-            segments, info = self.model.transcribe(audio_path, beam_size=BEAM_SIZE)
-
-            full_text = ""
-            for segment in segments:
-                full_text += segment.text
-
+            config = aai.TranscriptionConfig(speech_models=["universal-2"])
+            transcript = self.transcriber.transcribe(audio_path, config=config)
             transcribe_end = time.time()
             processing_time = transcribe_end - transcribe_start
 
-            text = full_text.strip()
+            if transcript.status == aai.TranscriptStatus.error:
+                print(f"Transcription error: {transcript.error}")
+                return ""
 
-            # Log info (optional, can be removed for silent operation)
+            text = (transcript.text or "").strip()
+
             if text:
-                print(
-                    f"Transcribed ({info.language}, {processing_time:.2f}s): {text[:50]}..."
-                )
+                print(f"Transcribed ({processing_time:.2f}s): {text[:50]}...")
             else:
                 print(f"No speech detected ({processing_time:.2f}s)")
 
@@ -124,8 +79,8 @@ class Transcriber:
             return ""
 
     def is_ready(self):
-        """Check if model is loaded and ready"""
-        return self.model is not None
+        """Check if transcriber is initialized and ready"""
+        return self.transcriber is not None
 
 
 # Singleton instance for global access
