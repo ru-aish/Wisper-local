@@ -6,6 +6,8 @@ Handles clipboard operations and simulating paste for both X11 and Wayland
 import subprocess
 import os
 import time
+from config import OUTPUT_MODE, SMART_PASTE_THRESHOLD
+from config import PASTE_METHOD, PASTE_METHOD_FALLBACKS
 
 
 def get_session_type():
@@ -52,6 +54,17 @@ def copy_to_clipboard(text):
                 )
                 process.communicate(input=text.encode("utf-8"))
                 if process.returncode == 0:
+                    # Also mirror to PRIMARY selection for middle-click fallback
+                    try:
+                        primary_process = subprocess.Popen(
+                            ["xsel", "--primary", "--input"],
+                            stdin=subprocess.PIPE,
+                            stdout=subprocess.DEVNULL,
+                            stderr=subprocess.DEVNULL,
+                        )
+                        primary_process.communicate(input=text.encode("utf-8"))
+                    except Exception:
+                        pass
                     return True
             except FileNotFoundError:
                 pass
@@ -64,7 +77,19 @@ def copy_to_clipboard(text):
                 stderr=subprocess.DEVNULL,
             )
             process.communicate(input=text.encode("utf-8"))
-            return process.returncode == 0
+            if process.returncode == 0:
+                try:
+                    primary_process = subprocess.Popen(
+                        ["xclip", "-selection", "primary", "-t", "text/plain"],
+                        stdin=subprocess.PIPE,
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL,
+                    )
+                    primary_process.communicate(input=text.encode("utf-8"))
+                except Exception:
+                    pass
+                return True
+            return False
 
     except FileNotFoundError as e:
         tool = "wl-copy" if session == "wayland" else "xclip/xsel"
@@ -83,32 +108,19 @@ def copy_to_clipboard(text):
 
 
 def paste_text():
-    """Simulate Ctrl+V to paste at cursor position"""
+    """Paste at cursor position using configured method with fallbacks"""
     session = get_session_type()
 
     # Small delay to ensure clipboard is ready
     time.sleep(0.05)
 
+    methods = [PASTE_METHOD] + list(PASTE_METHOD_FALLBACKS or [])
+
     try:
-        if session == "wayland":
-            # Use wtype for Wayland
-            subprocess.run(
-                ["wtype", "-M", "ctrl", "v", "-m", "ctrl"],
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                check=True,
-            )
-            return True
-        else:
-            # Use xdotool for X11 - add delay for reliability
-            time.sleep(0.05)
-            subprocess.run(
-                ["xdotool", "key", "--delay", "50", "ctrl+v"],
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                check=True,
-            )
-            return True
+        for method in methods:
+            if _paste_with_method(session, method):
+                return True
+        return False
 
     except FileNotFoundError:
         tool = "wtype" if session == "wayland" else "xdotool"
@@ -122,6 +134,57 @@ def paste_text():
     except Exception as e:
         print(f"Paste error: {e}")
         return False
+
+
+def _paste_with_method(session, method):
+    method = (method or "").lower()
+
+    if session == "wayland":
+        if method == "shift_insert":
+            subprocess.run(
+                ["wtype", "-M", "shift", "Insert", "-m", "shift"],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                check=True,
+            )
+            return True
+        if method == "ctrl_v":
+            subprocess.run(
+                ["wtype", "-M", "ctrl", "v", "-m", "ctrl"],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                check=True,
+            )
+            return True
+        # middle click is not reliably universal on Wayland
+        return False
+
+    # X11
+    if method == "shift_insert":
+        subprocess.run(
+            ["xdotool", "key", "--clearmodifiers", "--delay", "30", "shift+Insert"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            check=True,
+        )
+        return True
+    if method == "ctrl_v":
+        subprocess.run(
+            ["xdotool", "key", "--clearmodifiers", "--delay", "30", "ctrl+v"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            check=True,
+        )
+        return True
+    if method == "middle_click":
+        subprocess.run(
+            ["xdotool", "click", "2"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            check=True,
+        )
+        return True
+    return False
 
 
 def type_text(text):
@@ -141,9 +204,9 @@ def type_text(text):
             )
             return True
         else:
-            # Use xdotool type - handles special characters better
+            # Use xdotool type with clearmodifiers to avoid stuck Ctrl/Meta/Alt side-effects
             subprocess.run(
-                ["xdotool", "type", "--delay", "10", "--", text],
+                ["xdotool", "type", "--clearmodifiers", "--delay", "10", "--", text],
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
                 check=True,
@@ -155,15 +218,25 @@ def type_text(text):
 
 
 def copy_and_paste(text):
-    """Copy text to clipboard and paste it"""
-    # Copy to clipboard as plain text
+    """
+    Output transcription using configured mode.
+    - type: direct typing only
+    - paste: clipboard + Ctrl+V
+    - smart: type for short text, paste for long text
+    """
+    mode = (OUTPUT_MODE or "type").lower()
+
+    if mode == "type":
+        return type_text(text)
+
+    if mode == "smart":
+        if len(text or "") <= SMART_PASTE_THRESHOLD:
+            return type_text(text)
+
+    # paste mode (or smart long-text fallback)
     if not copy_to_clipboard(text):
         return False
-
-    # Small delay to ensure clipboard is ready
     time.sleep(0.1)
-
-    # Paste with Ctrl+V
     return paste_text()
 
 
@@ -172,29 +245,31 @@ def check_dependencies():
     session = get_session_type()
     missing = []
 
+    mode = (OUTPUT_MODE or "type").lower()
+    needs_paste_tools = mode in ("paste", "smart")
+    needs_type_tools = mode in ("type", "smart")
+
     if session == "wayland":
-        # Check wl-copy
-        try:
-            subprocess.run(["which", "wl-copy"], capture_output=True, check=True)
-        except subprocess.CalledProcessError:
-            missing.append("wl-clipboard (provides wl-copy)")
-
-        # Check wtype
-        try:
-            subprocess.run(["which", "wtype"], capture_output=True, check=True)
-        except subprocess.CalledProcessError:
-            missing.append("wtype")
+        if needs_paste_tools:
+            try:
+                subprocess.run(["which", "wl-copy"], capture_output=True, check=True)
+            except subprocess.CalledProcessError:
+                missing.append("wl-clipboard (provides wl-copy)")
+        if needs_type_tools or needs_paste_tools:
+            try:
+                subprocess.run(["which", "wtype"], capture_output=True, check=True)
+            except subprocess.CalledProcessError:
+                missing.append("wtype")
     else:
-        # Check xclip
-        try:
-            subprocess.run(["which", "xclip"], capture_output=True, check=True)
-        except subprocess.CalledProcessError:
-            missing.append("xclip")
-
-        # Check xdotool
-        try:
-            subprocess.run(["which", "xdotool"], capture_output=True, check=True)
-        except subprocess.CalledProcessError:
-            missing.append("xdotool")
+        if needs_paste_tools:
+            try:
+                subprocess.run(["which", "xclip"], capture_output=True, check=True)
+            except subprocess.CalledProcessError:
+                missing.append("xclip")
+        if needs_type_tools or needs_paste_tools:
+            try:
+                subprocess.run(["which", "xdotool"], capture_output=True, check=True)
+            except subprocess.CalledProcessError:
+                missing.append("xdotool")
 
     return missing

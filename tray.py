@@ -136,7 +136,7 @@ class TrayIcon:
             status_text = "Loading model..."
         elif status == "ready":
             color = "green"
-            status_text = "Ready (Win+Space)"
+            status_text = "Ready (RightCtrl+Space)"
         elif status == "recording":
             color = "red"
             status_text = "Recording..."

@@ -1,6 +1,6 @@
 """
 Global Hotkey Listener
-Handles Win+Space hotkey detection using evdev (works on both X11 and Wayland)
+Handles global hotkey detection using evdev (works on both X11 and Wayland)
 """
 
 import threading
@@ -8,7 +8,7 @@ import os
 import glob
 from evdev import InputDevice, ecodes, list_devices
 from selectors import DefaultSelector, EVENT_READ
-from config import HOTKEY_MODIFIER, HOTKEY_KEY
+from config import HOTKEY_MODIFIER, HOTKEY_KEY, HOTKEY_SECONDARY_KEY
 
 
 class HotkeyListener:
@@ -55,10 +55,16 @@ class HotkeyListener:
         """Main listening loop"""
         modifier_code = self._get_key_code(HOTKEY_MODIFIER)
         key_code = self._get_key_code(HOTKEY_KEY)
+        secondary_key_code = self._get_key_code(HOTKEY_SECONDARY_KEY)
 
         if modifier_code is None or key_code is None:
             print(
                 f"Error: Invalid key codes - {HOTKEY_MODIFIER}:{modifier_code}, {HOTKEY_KEY}:{key_code}"
+            )
+            return
+        if secondary_key_code is None:
+            print(
+                f"Error: Invalid secondary key code - {HOTKEY_SECONDARY_KEY}:{secondary_key_code}"
             )
             return
 
@@ -67,7 +73,9 @@ class HotkeyListener:
         for device in self.devices:
             self.selector.register(device, EVENT_READ)
 
-        print(f"Listening for {HOTKEY_MODIFIER} + {HOTKEY_KEY}...")
+        print(
+            f"Listening for {HOTKEY_MODIFIER} + {HOTKEY_KEY} or {HOTKEY_SECONDARY_KEY}..."
+        )
 
         while self.running:
             try:
@@ -89,6 +97,12 @@ class HotkeyListener:
                                 # Trigger callback
                                 if self.callback:
                                     self.callback()
+                                continue
+
+                        # Secondary hotkey (single key)
+                        if event.code == secondary_key_code and event.value == 1:
+                            if self.callback:
+                                self.callback()
 
             except Exception as e:
                 if self.running:

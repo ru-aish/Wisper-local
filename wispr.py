@@ -3,7 +3,7 @@
 Wispr Local - Voice Transcription Tool
 A local alternative to Wispr Flow using Whisper Turbo
 
-Press Win+Space to start/stop recording.
+Press RightCtrl+Space (or Nitro key) to start/stop recording.
 Transcription is automatically copied to clipboard and pasted at cursor.
 """
 
@@ -17,6 +17,7 @@ import os
 import threading
 import subprocess
 import signal
+from datetime import datetime
 
 # Add current directory to path for imports
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -30,6 +31,7 @@ from overlay import OverlayController
 # Status file for tray communication
 STATUS_FILE = os.path.expanduser("~/.local/share/wispr/status")
 WISPR_DIR = os.path.dirname(os.path.abspath(__file__))
+FAILED_DIR = os.path.expanduser("~/.local/share/wispr/failed_recordings")
 
 
 def write_status(status):
@@ -54,6 +56,7 @@ class WisprApp(Gtk.Application):
 
         self.is_recording = False
         self.model_ready = False
+        self.last_failed_recording = None
 
     def do_activate(self):
         """Called when the application is activated"""
@@ -130,6 +133,22 @@ class WisprApp(Gtk.Application):
             import traceback
 
             traceback.print_exc()
+            write_status("error")
+            try:
+                subprocess.run(
+                    [
+                        "notify-send",
+                        "Wispr",
+                        "Model load failed. Run: wispr log",
+                        "-t",
+                        "5000",
+                        "-u",
+                        "critical",
+                    ],
+                    capture_output=True,
+                )
+            except:
+                pass
             GLib.idle_add(self.quit)
 
     def _on_model_ready(self):
@@ -150,7 +169,7 @@ class WisprApp(Gtk.Application):
                 [
                     "notify-send",
                     "Wispr",
-                    "Ready! Press Win+Space to record.",
+                    "Ready! Press RightCtrl+Space to record.",
                     "-t",
                     "3000",
                     "-u",
@@ -172,7 +191,7 @@ class WisprApp(Gtk.Application):
             return False
 
         print("\nWispr Local is running!")
-        print("Press Win+Space to start/stop recording.")
+        print("Press RightCtrl+Space (or Nitro key) to start/stop recording.")
         print("Right-click tray icon to Exit.\n")
 
         return False
@@ -233,17 +252,46 @@ class WisprApp(Gtk.Application):
 
     def _transcribe_and_paste(self, audio_file):
         """Transcribe audio and paste result (runs in background thread)"""
-        text = self.transcriber.transcribe(audio_file)
+        text = self.transcriber.finalize_transcription(audio_file)
+
+        # If still failed, do one explicit retry using the saved recording
+        if self.transcriber.last_status == "error":
+            print("Retrying transcription once from saved recording...")
+            retry_text = self.transcriber.retry_from_file(audio_file)
+            if retry_text:
+                text = retry_text
+
+        # If transcription failed, keep recording for manual retry/debug
+        keep_file = self.transcriber.last_status == "error"
+        if keep_file and audio_file and os.path.exists(audio_file):
+            saved_path = self._persist_failed_recording(audio_file)
+            self.last_failed_recording = saved_path
+            if saved_path:
+                print(f"Saved failed recording for retry: {saved_path}")
 
         # Copy and paste on main thread
         GLib.idle_add(self._paste_result, text)
 
-        # Cleanup temp file
+        # Cleanup temp file only when not needed for retry
+        if not keep_file:
+            try:
+                if os.path.exists(audio_file):
+                    os.remove(audio_file)
+            except:
+                pass
+
+
+    def _persist_failed_recording(self, audio_file):
+        """Keep failed recordings so user can retry later."""
         try:
-            if os.path.exists(audio_file):
-                os.remove(audio_file)
-        except:
-            pass
+            os.makedirs(FAILED_DIR, exist_ok=True)
+            ts = datetime.now().strftime("%Y%m%d-%H%M%S")
+            dest = os.path.join(FAILED_DIR, f"failed-{ts}.wav")
+            os.replace(audio_file, dest)
+            return dest
+        except Exception as e:
+            print(f"Could not persist failed recording: {e}")
+            return None
 
     def _paste_result(self, text):
         """Paste the transcription result"""
@@ -256,6 +304,12 @@ class WisprApp(Gtk.Application):
                 print("No speech detected (empty clipboard)")
         else:
             print("Failed to paste text")
+
+        if self.transcriber.last_status == "error" and self.last_failed_recording:
+            print(
+                "Transcription failed. Retry source saved at: "
+                f"{self.last_failed_recording}"
+            )
 
         write_status("ready")
         return False
