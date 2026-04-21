@@ -26,30 +26,45 @@ venv/
 ENV/
 env/
 
-# IDE
+# IDE / tooling
 .idea/
 .vscode/
 *.swp
 *.swo
 *~
 .ruff_cache/
+.pytest_cache/
+.mypy_cache/
+.hypothesis/
+.coverage
+.coverage.*
+coverage.xml
+htmlcov/
+.python-version
 
 # OS
 .DS_Store
 Thumbs.db
 desktop.ini
 
-# Local CUDA libs (user must symlink their own)
-cuda-libs/
-
-# Logs and temp files
+# Runtime and local-only data
 *.log
-*.wav
 *.tmp
+*.pid
+*.wav
 
-# Local config (if any)
+# Local config/environment
 config.local.py
+.env
+.env.*
 
-# Model cache (downloaded by faster-whisper)
+# Local CUDA libs and downloaded model payloads
+cuda-libs/
 models/
 .cache/
+
+# App runtime state
+.local/share/wispr/
+
+# Jupyter
+.ipynb_checkpoints/

@@ -1,6 +1,7 @@
 """
 Audio Recorder
-Handles microphone recording with real-time amplitude data for visualization
+Handles microphone recording with real-time amplitude data for visualization.
+Can optionally stream PCM chunks to a live STT consumer while recording.
 """
 
 import numpy as np
@@ -18,6 +19,7 @@ class Recorder:
         self.stream = None
         self.amplitude_queue = queue.Queue()
         self._lock = threading.Lock()
+        self._stream_chunk_callback = None
 
     def _audio_callback(self, indata, frames, time_info, status):
         """Callback for audio stream - captures audio and calculates amplitude"""
@@ -25,8 +27,17 @@ class Recorder:
             print(f"Audio status: {status}")
 
         if self.is_recording:
-            # Store audio data
-            self.audio_frames.append(indata.copy())
+            # Store audio data for saved file (retry/fallback path)
+            chunk = indata.copy()
+            self.audio_frames.append(chunk)
+
+            # Feed realtime STT if callback provided (PCM16 little-endian)
+            if self._stream_chunk_callback is not None:
+                try:
+                    pcm16 = (np.clip(chunk, -1.0, 1.0) * 32767).astype(np.int16)
+                    self._stream_chunk_callback(pcm16.tobytes())
+                except Exception:
+                    pass
 
             # Calculate RMS amplitude for visualization
             amplitude = np.sqrt(np.mean(indata**2))
@@ -39,13 +50,14 @@ class Recorder:
             except queue.Full:
                 pass  # Skip if queue is full
 
-    def start(self):
-        """Start recording audio"""
+    def start(self, stream_chunk_callback=None):
+        """Start recording audio."""
         with self._lock:
             if self.is_recording:
                 return False
 
             self.audio_frames = []
+            self._stream_chunk_callback = stream_chunk_callback
 
             # Clear amplitude queue
             while not self.amplitude_queue.empty():
@@ -79,6 +91,8 @@ class Recorder:
                 self.stream.stop()
                 self.stream.close()
                 self.stream = None
+
+            self._stream_chunk_callback = None
 
             if not self.audio_frames:
                 print("No audio recorded!")

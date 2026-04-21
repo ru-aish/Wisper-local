@@ -85,13 +85,16 @@ class WisprTray:
             text = "Loading model..."
         elif status == "ready":
             icon = "wispr-green"
-            text = "Ready (Win+Space)"
+            text = "Ready (RightCtrl+Space)"
         elif status == "recording":
             icon = "wispr-red"
             text = "Recording..."
         elif status == "transcribing":
             icon = "wispr-orange"
             text = "Transcribing..."
+        elif status == "error":
+            icon = "wispr-red"
+            text = "Model load failed (check log)"
         else:
             icon = "wispr-gray"
             text = "Idle"
